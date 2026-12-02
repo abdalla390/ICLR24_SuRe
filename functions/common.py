@@ -10,14 +10,18 @@ from datetime import timedelta, datetime
 
 ################## Basic Functions ##################
 
+# Role used for the single prompt message. OpenAI accepts a lone "system" message;
+# Mistral requires the last message to be from the user, so query_gpt.py sets this to "user".
+PROMPT_ROLE = "system"
+
 def api_query(model, query, temp, iters):
     waiting_time = 0.5
-            
+
     response = None
     while response is None:
         try:
             messages = [
-                    {"role": "system", "content": query},
+                    {"role": PROMPT_ROLE, "content": query},
             ]
             
             response = openai.ChatCompletion.create(
@@ -26,11 +30,12 @@ def api_query(model, query, temp, iters):
                 temperature=temp,
                 n=iters
             )
-        except:
+        except Exception as e:
             time.sleep(waiting_time)
             if waiting_time < 5:
                 waiting_time += 0.5
             else:
+                print(f"[api_query] giving up, returning N/A. Last error: {e!r}")
                 break
     
     res_iter = []    

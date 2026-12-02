@@ -11,6 +11,7 @@ from tqdm import tqdm
 import openai
 
 from functions import use_api_base, sure_infer
+from functions import common
 from data_utils import get_em_f1
 
 if __name__ == '__main__':
@@ -20,14 +21,23 @@ if __name__ == '__main__':
     parser.add_argument('--start', type=int, default=None, help='Start index of QA Dataset')
     parser.add_argument('--end', type=int, default=None, help='End index of QA Dataset')
     parser.add_argument('--lm_type', type=str, default='gpt-3.5-turbo', help='Type of LLM (gpt-4-turbo, gpt-3.5-turbo)')
-    parser.add_argument('--api_key', type=str, default=None, help='API Key')
+    parser.add_argument('--api_key', type=str, default=None, help='API Key (defaults to OPENAI_API_KEY / MISTRAL_API_KEY env var)')
+    parser.add_argument('--provider', type=str, default='openai', choices=['openai', 'mistral'], help='API provider')
     parser.add_argument('--n_retrieval', type=int, default=10, help='Number of retrieval-augmented passages')
     parser.add_argument('--infer_type', type=str, default='sure', help='Inference Method (base or sure)', choices=['base', 'sure'])
     parser.add_argument('--output_folder', type=str, default=None, help='Path for save output files')
     
     args = parser.parse_args()
 
-    openai.api_key = args.api_key
+    if args.provider == 'mistral':
+        # Mistral exposes an OpenAI-compatible chat completions endpoint
+        openai.api_base = "https://api.mistral.ai/v1"
+        common.PROMPT_ROLE = "user"
+        openai.api_key = args.api_key or os.environ.get('MISTRAL_API_KEY')
+    else:
+        openai.api_key = args.api_key or os.environ.get('OPENAI_API_KEY')
+    if not openai.api_key:
+        raise SystemExit("No API key: pass --api_key or set the provider's API key env var.")
 
     # Load QA Dataset
     print("=====> Data Load...")
@@ -59,7 +69,7 @@ if __name__ == '__main__':
         results = sure_infer(model, dataset, iters=1, n_articles=args.n_retrieval, output_path=method_folder)
 
     print("=====> All Procedure is finished!")
-    with open(f'./{method_folder}/results.json', "w", encoding='utf-8') as writer:
+    with open(f'{method_folder}/results.json', "w", encoding='utf-8') as writer:
         writer.write(json.dumps(results, indent=4, ensure_ascii=False) + "\n")
 
     print("=====> Results of {}".format(method))
@@ -68,4 +78,4 @@ if __name__ == '__main__':
     
     # To compare sure's summarization with generic one
     ans_idx = np.where(em == 1)[0]
-    np.save(f'./{method_folder}/{args.infer_type}_ans_idx.npy', ans_idx)
+    np.save(f'{method_folder}/{args.infer_type}_ans_idx.npy', ans_idx)

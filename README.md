@@ -50,6 +50,12 @@ python query_openllm.py --data_name xx --qa_data xx --lm_type xx --n_retrieval x
 
 In addition to providing more accurate answers, another unique advantage of SuRe is to provide conditional summarization that supports given prediction, which can be viewed as an explicit rationale for the answer. To demonstrate its effectiveness, we conducted two different experiments: (1) Reranking and (2) Preference. All the experiments can be conducted by notebook files (`rerank.ipynb` and `pref_eval.ipynb`). To ease the experiments, we released the results of generic summarization in the following [Google Drive link](https://drive.google.com/drive/folders/1NlOarNKcLM8PLrtBwVm612wLrOrU1odu?usp=sharing).  
 
+## Adding Query-Decompostion
+
+In the paper Question Decomposition for Retrieval-Augmented Generation [arvix](https://aclanthology.org/2025.acl-srw.32.pdf) the authors describe a way to decompose the queries into smaller chunks easier to solve using an LLM although this helps they say that there is an issue that the decomposition happens in syncorisis so there is no interaction and reasoning between the different parts of the questions that allows to decompose it and solve it a question at a time.
+
+Our implementation helps solve this by first asking the LLM to write a question that helps solve the main question, then we run retirival on both question and sub_question this will help narrow down the sources and hopfully solve the question.
+
 ## Citation
 If you find this work useful for your research, please cite our papers:
 
