@@ -1,7 +1,56 @@
 import json
 import argparse
+import re
+import string
+from collections import Counter
 
 from llm import LLMClient
+
+# Official normalization and token F1 from HotpotQA evaluation scripts (https://github.com/hotpotqa/hotpot) 
+def normalize_answer(s):
+
+    def remove_articles(text):
+        return re.sub(r'\b(a|an|the)\b', ' ', text)
+
+    def white_space_fix(text):
+        return ' '.join(text.split())
+
+    def remove_punc(text):
+        exclude = set(string.punctuation)
+        return ''.join(ch for ch in text if ch not in exclude)
+
+    def lower(text):
+        return text.lower()
+
+    return white_space_fix(remove_articles(remove_punc(lower(s))))
+
+
+def f1_score(prediction, ground_truth):
+    normalized_prediction = normalize_answer(prediction)
+    normalized_ground_truth = normalize_answer(ground_truth)
+
+    ZERO_METRIC = (0, 0, 0)
+
+    if normalized_prediction in ['yes', 'no', 'noanswer'] and normalized_prediction != normalized_ground_truth:
+        return ZERO_METRIC
+    if normalized_ground_truth in ['yes', 'no', 'noanswer'] and normalized_prediction != normalized_ground_truth:
+        return ZERO_METRIC
+
+    prediction_tokens = normalized_prediction.split()
+    ground_truth_tokens = normalized_ground_truth.split()
+    common = Counter(prediction_tokens) & Counter(ground_truth_tokens)
+    num_same = sum(common.values())
+    if num_same == 0:
+        return ZERO_METRIC
+    precision = 1.0 * num_same / len(prediction_tokens)
+    recall = 1.0 * num_same / len(ground_truth_tokens)
+    f1 = (2 * precision * recall) / (precision + recall)
+    return f1, precision, recall
+
+
+def exact_match_score(prediction, ground_truth):
+    return (normalize_answer(prediction) == normalize_answer(ground_truth))
+
 
 def llm_marking(agent_answer, ground_truth_answer, question):
     llm = LLMClient()
@@ -60,11 +109,17 @@ def main():
 
     exact_corrcet_method1 = 0
     exact_corrcet_method2 = 0
+    f1_method1 = 0.0
+    f1_method2 = 0.0
+
     for i in range(len(method1_ans)):
-        if method1_ans[i] == real_answers[i]:
+        if exact_match_score(method1_ans[i], real_answers[i]):
             exact_corrcet_method1 += 1
-        if method2_ans[i] == real_answers[i]:
+        if exact_match_score(method2_ans[i], real_answers[i]):
             exact_corrcet_method2 += 1
+            
+        f1_method1 += f1_score(method1_ans[i], real_answers[i])[0]
+        f1_method2 += f1_score(method2_ans[i], real_answers[i])[0]
 
     if args.fluff_marking:
         questions = []
@@ -86,7 +141,9 @@ def main():
     
     print(f"The exact correct answers for file {args.method1_name}: {exact_corrcet_method1}. Percentage: {(exact_corrcet_method1/len(method1_ans))* 100}%")
     print(f"The exact correct answers for file {args.method2_name}: {exact_corrcet_method2}. Percentage: {(exact_corrcet_method2/len(method2_ans))* 100}%")
+    print(f"The F1 score for file {args.method1_name}: {(f1_method1/len(method1_ans))* 100}%")
+    print(f"The F1 score for file {args.method2_name}: {(f1_method2/len(method2_ans))* 100}%")
     print(f"Number of questions assesed: {len(method1_ans)}")
+
 if __name__ == "__main__":
     main()
-
