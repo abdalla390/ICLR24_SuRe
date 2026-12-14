@@ -52,8 +52,12 @@ def exact_match_score(prediction, ground_truth):
     return (normalize_answer(prediction) == normalize_answer(ground_truth))
 
 
-def llm_marking(agent_answer, ground_truth_answer, question):
-    llm = LLMClient()
+def llm_marking(llm, agent_answer, ground_truth_answer, question):
+    if not agent_answer.strip():
+        return "Not_Equal"
+        
+    if exact_match_score(agent_answer, ground_truth_answer):
+        return "Equal"
 
     SYSTEM_PROMPT = """
     You are a HotpodQA grader that compares agents answers with ground truth answers.
@@ -67,10 +71,12 @@ def llm_marking(agent_answer, ground_truth_answer, question):
     You can only answer with "Equal" or "Not_Equal" nothing else
     """
 
-    return llm.chat([
+    response = llm.chat([
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"QA Question:{question}. Agent's Answer: {agent_answer}. Ground Truth Answer: {ground_truth_answer} "},
     ], model="mistral-large-latest", seed=42)
+
+    return response.strip().strip('".')
 
 
 
@@ -81,30 +87,33 @@ def main():
     parser.add_argument("--method1_name", default="method1")
     parser.add_argument("--method2_json", required=True)
     parser.add_argument("--method2_name", default="method2")
-    parser.add_argument("--grader_json", required="True")
+    parser.add_argument("--grader_json", required=True)
     parser.add_argument("--fluff_marking", action="store_true")
     args = parser.parse_args()
 
-    with open(args.grader_json, "r") as file:
+    with open(args.grader_json, "r", encoding="utf-8") as file:
         grader = json.load(file)
 
-    with open(args.method1_json,"r") as file:
+    with open(args.method1_json, "r", encoding="utf-8") as file:
         method1 = json.load(file)
 
-    with open(args.method2_json, "r") as file:
+    with open(args.method2_json, "r", encoding="utf-8") as file:
         method2 = json.load(file)
 
     method1_ans = []
-    for ans in method1["answer"]:
-        method1_ans.append(method1["answer"][ans])
-
     method2_ans = []
-    for ans in method2["answer"]:
-        method2_ans.append(method2["answer"][ans])
-
     real_answers = []
-    for i in range(len(method1_ans)):
-        real_answers.append(grader[i]["answer"])
+    questions = []
+
+    for item in grader:
+        q_id = item["_id"]
+
+        if q_id in method1["answer"] and q_id in method2["answer"]:
+            method1_ans.append(method1["answer"][q_id])
+            method2_ans.append(method2["answer"][q_id])
+            
+            real_answers.append(item["answer"])
+            questions.append(item["question"])
 
 
     exact_corrcet_method1 = 0
@@ -122,18 +131,19 @@ def main():
         f1_method2 += f1_score(method2_ans[i], real_answers[i])[0]
 
     if args.fluff_marking:
-        questions = []
-        for i in range(len(method1_ans)):
-            questions.append(grader[i]["question"])
-
+        llm = LLMClient()
 
         fluff_corrcet_method1 = 0
         fluff_corrcet_method2 = 0
+
         for i in range(len(method1_ans)):
-            if llm_marking(method1_ans[i], real_answers[i], questions[i]) == "Equal":
+            if llm_marking(llm, method1_ans[i], real_answers[i], questions[i]) == "Equal":
                 fluff_corrcet_method1 += 1
-            if llm_marking(method2_ans[i], real_answers[i], questions[i]) == "Equal":
+                
+            if llm_marking(llm, method2_ans[i], real_answers[i], questions[i]) == "Equal":
                 fluff_corrcet_method2 += 1
+
+        llm.close()
         print(f"The fluff correct answers for file {args.method1_name}: {fluff_corrcet_method1}. Percentage: {(fluff_corrcet_method1/len(method1_ans))* 100}%")
         print(f"The fluff correct answers for file {args.method2_name}: {fluff_corrcet_method2}. Percentage: {(fluff_corrcet_method2/len(method2_ans))* 100}%")
 
