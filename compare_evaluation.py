@@ -52,6 +52,46 @@ def exact_match_score(prediction, ground_truth):
     return (normalize_answer(prediction) == normalize_answer(ground_truth))
 
 
+def evaluate_method(method, method_name, shared_grader, fluff_marking, llm):
+    total = len(shared_grader)
+
+    if total == 0:
+        return None
+
+
+    exact_correct = 0
+    f1_total = 0
+    fluff_correct = 0
+
+    
+    for item in shared_grader:
+        q_id = item["_id"]
+        question = item["question"]
+
+        agent_answer = method["answer"][q_id]
+        real_answer = item["answer"]
+        
+
+        if exact_match_score(agent_answer, real_answer):
+            exact_correct +=1
+
+        f1_total += f1_score(agent_answer, real_answer)[0]
+
+        if fluff_marking:
+            if llm_marking(llm, agent_answer, real_answer, question) == "Equal":
+                fluff_correct += 1
+
+    
+    print(f"For the method {method_name}")
+
+    if fluff_marking:
+        print(f"Fluff correct: {fluff_correct}, {(fluff_correct / total) * 100}%")
+
+
+    print(f"Exactly correct: {exact_correct}, {(exact_correct / total) * 100}%")
+    print(f'F1 total percentage: {(f1_total / total) * 100}%')
+
+
 def llm_marking(llm, agent_answer, ground_truth_answer, question):
     if not agent_answer.strip():
         return "Not_Equal"
@@ -100,60 +140,44 @@ def main():
     with open(args.method2_json, "r", encoding="utf-8") as file:
         method2 = json.load(file)
 
-    method1_ans = []
-    method2_ans = []
-    real_answers = []
-    questions = []
+
+    shared_grader = []
+    bridge_grader = []
+    comparison_grader = []
 
     for item in grader:
         q_id = item["_id"]
 
         if q_id in method1["answer"] and q_id in method2["answer"]:
-            method1_ans.append(method1["answer"][q_id])
-            method2_ans.append(method2["answer"][q_id])
-            
-            real_answers.append(item["answer"])
-            questions.append(item["question"])
+            shared_grader.append(item)
+
+            if item["type"] == "bridge":
+                bridge_grader.append(item)
+
+            elif item["type"] == "comparison":
+                comparison_grader.append(item)
 
 
-    exact_corrcet_method1 = 0
-    exact_corrcet_method2 = 0
-    f1_method1 = 0.0
-    f1_method2 = 0.0
-
-    for i in range(len(method1_ans)):
-        if exact_match_score(method1_ans[i], real_answers[i]):
-            exact_corrcet_method1 += 1
-        if exact_match_score(method2_ans[i], real_answers[i]):
-            exact_corrcet_method2 += 1
-            
-        f1_method1 += f1_score(method1_ans[i], real_answers[i])[0]
-        f1_method2 += f1_score(method2_ans[i], real_answers[i])[0]
 
     if args.fluff_marking:
         llm = LLMClient()
 
-        fluff_corrcet_method1 = 0
-        fluff_corrcet_method2 = 0
+    else:
+        llm = None
 
-        for i in range(len(method1_ans)):
-            if llm_marking(llm, method1_ans[i], real_answers[i], questions[i]) == "Equal":
-                fluff_corrcet_method1 += 1
-                
-            if llm_marking(llm, method2_ans[i], real_answers[i], questions[i]) == "Equal":
-                fluff_corrcet_method2 += 1
+    groups = [("Overall", shared_grader), ("Bridge", bridge_grader), ("Comparison", comparison_grader)]
 
+    for (group_name, group_items) in groups:
+        print(f"Group name {group_name}, number of questions: {len(group_items)}")
+
+        evaluate_method(method1, args.method1_name, group_items, args.fluff_marking, llm)
+        evaluate_method(method2, args.method2_name, group_items, args.fluff_marking, llm)
+
+
+    if llm:
         llm.close()
-        print(f"The fluff correct answers for file {args.method1_name}: {fluff_corrcet_method1}. Percentage: {(fluff_corrcet_method1/len(method1_ans))* 100}%")
-        print(f"The fluff correct answers for file {args.method2_name}: {fluff_corrcet_method2}. Percentage: {(fluff_corrcet_method2/len(method2_ans))* 100}%")
 
-
-    
-    print(f"The exact correct answers for file {args.method1_name}: {exact_corrcet_method1}. Percentage: {(exact_corrcet_method1/len(method1_ans))* 100}%")
-    print(f"The exact correct answers for file {args.method2_name}: {exact_corrcet_method2}. Percentage: {(exact_corrcet_method2/len(method2_ans))* 100}%")
-    print(f"The F1 score for file {args.method1_name}: {(f1_method1/len(method1_ans))* 100}%")
-    print(f"The F1 score for file {args.method2_name}: {(f1_method2/len(method2_ans))* 100}%")
-    print(f"Number of questions assesed: {len(method1_ans)}")
+    print(f"Number of questions assesed: {len(shared_grader)}")
 
 if __name__ == "__main__":
     main()
