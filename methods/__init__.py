@@ -1,4 +1,6 @@
 """This is basically to make it very easy to switch and compare and extend different ways to set up the model such as different ways to retrieve or how many queries and how"""
+from methods.dense import DenseRetriever
+from methods.hybrid import HybridRetriever
 from methods.single import gather_contexts as single_strategy
 from methods.query_decomp import gather_contexts as decomp_strategy
 from methods.iterative_bridge import gather_contexts as bridge_strategy
@@ -8,6 +10,13 @@ from retrievers import BM25Retriever
 def get_retriever(name, **kwargs):
     if name == "bm25":
         return BM25Retriever(**kwargs)
+
+    if name == "dense":
+        return DenseRetriever(**kwargs)
+
+    if name == "hybrid":
+        return HybridRetriever(**kwargs)
+
     raise ValueError(f"Unknown retriever: {name}")
 
 
@@ -18,4 +27,5 @@ def get_strategy(name):
         return decomp_strategy
     elif name == "iterative_bridge":
         return bridge_strategy
+        
     raise ValueError(f"Unknown strategy: {name}")
