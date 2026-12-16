@@ -3,6 +3,8 @@ import argparse
 import re
 import string
 from collections import Counter
+import os
+from prepare_data import join_sentences, make_pid
 
 from llm import LLMClient
 
@@ -52,7 +54,7 @@ def exact_match_score(prediction, ground_truth):
     return (normalize_answer(prediction) == normalize_answer(ground_truth))
 
 
-def evaluate_method(method, method_name, shared_grader, fluff_marking, llm):
+def evaluate_method(method, method_name, shared_grader, fluff_marking, llm, k):
     total = len(shared_grader)
 
     if total == 0:
@@ -63,33 +65,121 @@ def evaluate_method(method, method_name, shared_grader, fluff_marking, llm):
     f1_total = 0
     fluff_correct = 0
 
+    recall_total = 0
+    all_gold_correct = 0
+    mrr_total = 0
+    retrieval_count = 0
+
     
     for item in shared_grader:
         q_id = item["_id"]
         question = item["question"]
 
-        agent_answer = method["answer"][q_id]
-        real_answer = item["answer"]
+        if q_id in method['answer']:
+
+            agent_answer = method["answer"][q_id]
+            real_answer = item["answer"]
+            
+
+            if exact_match_score(agent_answer, real_answer):
+                exact_correct +=1
+
+            f1_total += f1_score(agent_answer, real_answer)[0]
+
+            if fluff_marking:
+                if llm_marking(llm, agent_answer, real_answer, question) == "Equal":
+                    fluff_correct += 1
+
         
+        if q_id in method['trace']:
+            gold_pids = get_gold_pids(item)
 
-        if exact_match_score(agent_answer, real_answer):
-            exact_correct +=1
+            if gold_pids:
+                retrieval_count += 1
 
-        f1_total += f1_score(agent_answer, real_answer)[0]
+                candidates = method['trace'][q_id]
+                top_k = set(candidates[:k]) 
 
-        if fluff_marking:
-            if llm_marking(llm, agent_answer, real_answer, question) == "Equal":
-                fluff_correct += 1
+                recall_total += len(gold_pids & top_k) / len(gold_pids)
+
+                if gold_pids.issubset(top_k):
+                    all_gold_correct += 1
+
+                for i in range(len(candidates)):
+                    if candidates[i] in gold_pids:
+                        rank = i + 1
+                        mrr_total += 1.0 / rank
+
+                        break
+
 
     
     print(f"For the method {method_name}")
 
-    if fluff_marking:
-        print(f"Fluff correct: {fluff_correct}, {(fluff_correct / total) * 100}%")
+    if method["answer"]:
+        if fluff_marking:
+            print(f"Fluff correct: {fluff_correct}, {(fluff_correct / total) * 100}%")
+
+        print(f"Exactly correct: {exact_correct}, {(exact_correct / total) * 100}%")
+        print(f'F1 total percentage: {(f1_total / total) * 100}%')
+
+    if retrieval_count > 0:
+        print(f"Recall top {k}: {(recall_total / retrieval_count) *100}%")
+        print(f"AllGold top {k}: {all_gold_correct}, {(all_gold_correct / retrieval_count) * 100}%")
+        print(f"MRR: {mrr_total / retrieval_count}")
 
 
-    print(f"Exactly correct: {exact_correct}, {(exact_correct / total) * 100}%")
-    print(f'F1 total percentage: {(f1_total / total) * 100}%')
+
+def get_gold_pids(item):
+    context_by_title = dict(item["context"])
+    gold_pids = set()
+
+    for (title, sent_idx) in item["supporting_facts"]:
+        if title in context_by_title:
+            text = join_sentences(context_by_title[title])
+
+            if text:
+                gold_pids.add(make_pid(title, text))
+
+    return gold_pids
+
+
+
+def load_method(path):
+    if os.path.isdir(path):
+        run_dir = path
+
+        pred_path = os.path.join(run_dir, "predictions.json")
+        trace_path = os.path.join(run_dir, "trace.jsonl")
+
+    elif os.path.basename(path) == "predictions.json":
+        run_dir = os.path.dirname(path)
+
+        pred_path = path
+        trace_path = os.path.join(run_dir, "trace.jsonl")
+
+    else:
+        pred_path = path
+        trace_path = None
+
+
+    answers = {}
+
+    if os.path.exists(pred_path):
+        with open(pred_path, "r", encoding="utf-8") as file:
+            answers = json.load(file)['answer']
+
+    trace = {}
+
+    if trace_path and os.path.exists(trace_path):
+        with open(trace_path, 'r', encoding="utf-8") as file:
+            for line in file:
+                row = json.loads(line)
+
+                if row.get("candidate_pids"):
+                    trace[row["id"]] = row["candidate_pids"]
+
+    return {"answer": answers, "trace": trace}
 
 
 def llm_marking(llm, agent_answer, ground_truth_answer, question):
@@ -128,17 +218,15 @@ def main():
     parser.add_argument("--method2_json", required=True)
     parser.add_argument("--method2_name", default="method2")
     parser.add_argument("--grader_json", required=True)
+    parser.add_argument("--k", type=int, default=10)
     parser.add_argument("--fluff_marking", action="store_true")
     args = parser.parse_args()
 
     with open(args.grader_json, "r", encoding="utf-8") as file:
         grader = json.load(file)
 
-    with open(args.method1_json, "r", encoding="utf-8") as file:
-        method1 = json.load(file)
-
-    with open(args.method2_json, "r", encoding="utf-8") as file:
-        method2 = json.load(file)
+    method1 = load_method(args.method1_json)
+    method2 = load_method(args.method2_json)
 
 
     shared_grader = []
@@ -148,7 +236,7 @@ def main():
     for item in grader:
         q_id = item["_id"]
 
-        if q_id in method1["answer"] and q_id in method2["answer"]:
+        if (q_id in method1["answer"] or q_id in method1["trace"]) and (q_id in method2["answer"] or q_id in method2["trace"]):
             shared_grader.append(item)
 
             if item["type"] == "bridge":
@@ -170,8 +258,8 @@ def main():
     for (group_name, group_items) in groups:
         print(f"Group name {group_name}, number of questions: {len(group_items)}")
 
-        evaluate_method(method1, args.method1_name, group_items, args.fluff_marking, llm)
-        evaluate_method(method2, args.method2_name, group_items, args.fluff_marking, llm)
+        evaluate_method(method1, args.method1_name, group_items, args.fluff_marking, llm, args.k)
+        evaluate_method(method2, args.method2_name, group_items, args.fluff_marking, llm, args.k)
 
 
     if llm:
